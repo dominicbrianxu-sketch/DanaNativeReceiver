@@ -1,6 +1,6 @@
 workflows:
   dana-native-receiver-v49-ntfy-heartbeat-fix:
-    name: DanaNativeReceiver V49 - PARALLEL DEVICE RELAY + DEFAULT TELEGRAM CONFIG
+    name: DanaNativeReceiver V49 - PARALLEL DEVICE RELAY + DYNAMIC GATEWAY (HP1 utama, HP2 cadangan)
     max_build_duration: 120
     instance_type: mac_mini_m2
 
@@ -359,7 +359,7 @@ workflows:
           grep -Fq 'primaryChatId' "$BOT"
           grep -Fq 'TelegramBotService' "$MANIFEST"
           grep -Fq 'TelegramBotController.sendClaimReport' "$SERVICE"
-          # V49 parallel device relay: only one device polls Telegram; workers receive commands via ntfy.
+          # V49 parallel device relay: hanya satu device polling Telegram pada satu waktu (HP 1 utama, HP 2 cadangan otomatis); sisanya menerima perintah via ntfy.
           grep -Fq 'KEY_GATEWAY' "$BOT"
           grep -Fq 'KEY_SELECTED_TARGET' "$BOT"
           grep -Fq 'publishRelayCommand' "$BOT"
@@ -508,7 +508,7 @@ workflows:
           grep -Fq 'BTN_LOG_HP2' "$BOT"
 
           SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotService.java"
-          grep -Fq 'boolean hp1 = device.equalsIgnoreCase("hp 1") || device.equalsIgnoreCase("hp1")' "$SERVICE"
+          grep -Fq 'boolean candidate = device.equalsIgnoreCase("hp 1") || device.equalsIgnoreCase("hp1")' "$SERVICE"
 
           echo "TelegramBotController compile-safety + TXT download preflight: OK"
 
@@ -537,17 +537,32 @@ workflows:
           grep -Fq 'name=\"document\"' "$BOT"
           echo "Device ID HP1/HP2 routing + TXT log download: OK"
 
-      - name: Telegram single-poller role preflight
+      - name: Telegram dynamic gateway role preflight
         script: |
           set -euo pipefail
           ROOT="$CM_BUILD_DIR"
           PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
           BOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotController.java"
           SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotService.java"
-          grep -Fq 'Satu-satunya polling Telegram adalah HP 1' "$BOT"
-          grep -Fq 'return hp1 && configured;' "$BOT"
-          grep -Fq 'boolean gateway = hp1 && p.getBoolean("telegram_gateway", hp1);' "$SERVICE"
-          echo "Single Telegram poller role: HP 1 only; HP 2 relay worker: OK"
+          BOOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/BootReceiver.java"
+          # HP 1 = gateway utama; HP 2 = cadangan otomatis. Tetap satu poller pada satu waktu (cegah HTTP 409).
+          grep -Fq 'private boolean hp2ShouldBeActive()' "$BOT"
+          grep -Fq 'return role.equals("hp1") || hp2ShouldBeActive();' "$BOT"
+          grep -Fq 'private void onBecomeGateway()' "$BOT"
+          grep -Fq 'private volatile long    yieldUntil' "$BOT"
+          grep -Fq 'private volatile long    ignoreBeforeMs' "$BOT"
+          grep -Fq 'private boolean isPeerOnline(String target)' "$BOT"
+          grep -Fq 'boolean gateway = candidate && p.getBoolean("telegram_gateway", candidate);' "$SERVICE"
+          grep -Fq '"hp 2".equalsIgnoreCase(deviceId)' "$BOOT"
+          # Guard: teks harfiah dua-backslash+n pada balasan Telegram dilarang.
+          python3 - "$BOT" <<'PY4'
+          import sys
+          s=open(sys.argv[1], encoding='utf-8').read()
+          if '\\\\n' in s:
+              raise SystemExit("ERROR: literal backslash-backslash-n ditemukan di TelegramBotController.java")
+          print("No literal backslash-n in Telegram replies: OK")
+          PY4
+          echo "Dynamic gateway role (HP 1 utama, HP 2 cadangan, satu poller): OK"
 
       - name: Telegram command duplicate-case preflight
         script: |

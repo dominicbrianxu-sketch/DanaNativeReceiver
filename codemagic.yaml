@@ -1,6 +1,6 @@
 workflows:
-  dana-native-receiver-v50-heartbeat-fix:
-    name: DanaNativeReceiver V50 - HEARTBEAT FIX + SAVE FEEDBACK
+  dana-native-receiver-v51-autoclick-remote:
+    name: DanaNativeReceiver V51 - AUTO KLIK REMOTE
     max_build_duration: 120
     instance_type: mac_mini_m2
 
@@ -39,7 +39,7 @@ workflows:
               echo "Android project detected in nested directory."
             else
               ZIP_FILE=""
-              PREFERRED_ZIP="$ROOT/DanaNativeReceiver_V50_HEARTBEAT_FIX.zip"
+              PREFERRED_ZIP="$ROOT/DanaNativeReceiver_V51_AUTOCLICK_REMOTE.zip"
               if [ -f "$PREFERRED_ZIP" ]; then
                 ZIP_FILE="$PREFERRED_ZIP"
               else
@@ -101,13 +101,13 @@ workflows:
           done
 
           # Identitas versi: harus V50, bukan zip lama yang ikut terpilih.
-          grep -Fq 'versionCode 50' "$BUILD_FILE" || { echo "ERROR: bukan source V50 (versionCode 50 tidak ada)."; exit 1; }
-          grep -Fq "versionName '1.50-heartbeat-fix'" "$BUILD_FILE" || { echo "ERROR: bukan source V50 (versionName)."; exit 1; }
+          grep -Fq 'versionCode 51' "$BUILD_FILE" || { echo "ERROR: bukan source V51 (versionCode 51 tidak ada)."; exit 1; }
+          grep -Fq "versionName '1.51-autoclick-remote'" "$BUILD_FILE" || { echo "ERROR: bukan source V51 (versionName)."; exit 1; }
           grep -Fq "namespace 'id.varino.danareceiver'" "$BUILD_FILE"
           grep -Fq "applicationId 'id.varino.danareceiver'" "$BUILD_FILE"
           grep -Fq 'compileSdk 35' "$BUILD_FILE"
           grep -Fq 'targetSdk 35' "$BUILD_FILE"
-          echo "V50 identity: OK"
+          echo "V51 identity: OK"
 
           # V50 FIX: heartbeat harus pertama kali terkirim ~5 detik, BUKAN 5000 detik.
           grep -Fq '}, 5L, 60L, TimeUnit.SECONDS);' "$NTFY" || { echo "ERROR: jadwal heartbeat V50 (5L, 60L) tidak ada."; exit 1; }
@@ -129,6 +129,18 @@ workflows:
           grep -Fq 'TERSIMPAN & receiver AKTIF' "$MAIN" || { echo "ERROR: umpan balik tombol simpan V50 tidak ada."; exit 1; }
           grep -Fq 'Toast.makeText(this, summary' "$MAIN"
           echo "V50 save-button feedback: OK"
+
+          # V51: Auto Klik bisa dinyalakan dari bot Telegram (butuh WRITE_SECURE_SETTINGS lewat ADB sekali).
+          grep -Fq 'public static String tryEnable' "$SERVICE" || { echo "ERROR: tryEnable V51 tidak ada."; exit 1; }
+          grep -Fq 'case "/autoklik"' "$BOT" || { echo "ERROR: perintah /autoklik V51 tidak ada."; exit 1; }
+          grep -Fq 'android.permission.WRITE_SECURE_SETTINGS' "$MANIFEST" || { echo "ERROR: izin WRITE_SECURE_SETTINGS tidak ada."; exit 1; }
+          echo "V51 remote auto-click: OK"
+
+          # V51: laporan hasil klaim (nominal, pengirim, grup, penyebab gagal + log).
+          grep -Fq 'public static String extractAmount' "$BOT" || { echo "ERROR: extractAmount V51 tidak ada."; exit 1; }
+          grep -Fq 'public static void sendFailureReport' "$BOT" || { echo "ERROR: sendFailureReport V51 tidak ada."; exit 1; }
+          grep -Fq 'pending_dana_sender' "$NTFY" || { echo "ERROR: meta pengirim V51 tidak ada di NtfyService."; exit 1; }
+          echo "V51 claim reports: OK"
 
           # Kompatibilitas data: kunci SharedPreferences yang dipakai heartbeat/relay tidak boleh berubah.
           grep -Fq 'putString("telegram_device_id", bd)' "$MAIN"
@@ -375,7 +387,7 @@ workflows:
             echo "sehingga update di atas APK lama bisa ditolak Android (harus uninstall)."
           fi
 
-      - name: Build V50 DEBUG APK
+      - name: Build V51 DEBUG APK
         script: |
           set -euo pipefail
 
@@ -385,7 +397,7 @@ workflows:
           cd "$PROJECT_DIR"
 
           echo "=================================================="
-          echo "BUILD DANA NATIVE RECEIVER V50 - HEARTBEAT FIX"
+          echo "BUILD DANA NATIVE RECEIVER V51 - AUTO KLIK REMOTE"
           echo "=================================================="
 
           rm -rf "$PROJECT_DIR/app/build"
@@ -423,8 +435,8 @@ workflows:
           fi
 
           mkdir -p "$ROOT/out"
-          cp "$APK" "$ROOT/out/DanaNativeReceiver-V50-HEARTBEAT-FIX-DEBUG.apk"
-          ls -lh "$ROOT/out/DanaNativeReceiver-V50-HEARTBEAT-FIX-DEBUG.apk"
+          cp "$APK" "$ROOT/out/DanaNativeReceiver-V51-AUTOCLICK-REMOTE-DEBUG.apk"
+          ls -lh "$ROOT/out/DanaNativeReceiver-V51-AUTOCLICK-REMOTE-DEBUG.apk"
 
     artifacts:
-      - $CM_BUILD_DIR/out/DanaNativeReceiver-V50-HEARTBEAT-FIX-DEBUG.apk
+      - $CM_BUILD_DIR/out/DanaNativeReceiver-V51-AUTOCLICK-REMOTE-DEBUG.apk

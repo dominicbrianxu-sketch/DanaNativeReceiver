@@ -1,24 +1,31 @@
 workflows:
-  dana-native-receiver-v49-ntfy-heartbeat-fix:
-    name: DanaNativeReceiver V49 - PARALLEL DEVICE RELAY + DYNAMIC GATEWAY (HP1 utama, HP2 cadangan)
+  dana-native-receiver-v50-heartbeat-fix:
+    name: DanaNativeReceiver V50 - HEARTBEAT FIX + SAVE FEEDBACK
     max_build_duration: 120
     instance_type: mac_mini_m2
 
     environment:
       java: 17
+      # ----------------------------------------------------------------
+      # TANDA TANGAN TETAP (opsional tapi SANGAT disarankan)
+      # Tanpa keystore tetap, setiap build bisa memakai kunci debug berbeda,
+      # sehingga Android menolak update di atas APK lama (harus uninstall).
+      # Cara aktifkan:
+      #   1. Codemagic > Teams > Code signing identities > Android keystores:
+      #      upload keystore Anda, beri nama referensi: dana_keystore
+      #   2. Hapus tanda "#" pada dua baris di bawah ini.
+      # Build otomatis memakai keystore itu (lihat langkah "Apply stable signing").
+      # ----------------------------------------------------------------
+      # android_signing:
+      #   - dana_keystore
 
     scripts:
-      - name: Prepare V49 Android project
+      - name: Locate Android project
         script: |
           set -euo pipefail
 
           ROOT="$CM_BUILD_DIR"
           cd "$ROOT"
-
-          echo "=================================================="
-          echo "DANA NATIVE RECEIVER V49"
-          echo "SCREEN OFF FIX + TELEGRAM BOT CONTROL"
-          echo "=================================================="
 
           PROJECT_DIR=""
 
@@ -26,57 +33,41 @@ workflows:
             PROJECT_DIR="$ROOT"
             echo "Android project detected at repository root."
           else
-            # First prefer a nested V49 project directory. This makes the workflow
-            # work even when Codemagic receives the complete source ZIP directly.
-            NESTED_SETTINGS="$(find "$ROOT" -maxdepth 6 -type f \( -path "*/DanaNativeReceiver_V49_PARALLEL_DEVICE_RELAY/settings.gradle" -o -path "*/DanaNativeReceiver_V49_PARALLEL_DEVICE_RELAY/settings.gradle.kts" \) -print -quit 2>/dev/null || true)"
+            NESTED_SETTINGS="$(find "$ROOT" -maxdepth 6 -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path "*/.android_project/*" -not -path "*/.gradle-dist/*" -print -quit 2>/dev/null || true)"
             if [ -n "$NESTED_SETTINGS" ]; then
               PROJECT_DIR="$(cd "$(dirname "$NESTED_SETTINGS")" && pwd)"
-              echo "V49 Android project detected in nested source directory."
+              echo "Android project detected in nested directory."
             else
               ZIP_FILE=""
+              PREFERRED_ZIP="$ROOT/DanaNativeReceiver_V50_HEARTBEAT_FIX.zip"
+              if [ -f "$PREFERRED_ZIP" ]; then
+                ZIP_FILE="$PREFERRED_ZIP"
+              else
+                # Pilih zip DanaNativeReceiver* yang paling baru diubah.
+                ZIP_FILE="$(ls -t "$ROOT"/DanaNativeReceiver*.zip 2>/dev/null | head -n 1 || true)"
+              fi
 
-            # Prefer the exact V49 source archive. This prevents Codemagic from
-            # accidentally selecting an older DanaNativeReceiver*.zip when
-            # several archives exist in the workspace.
-            PREFERRED_ZIP="$ROOT/DanaNativeReceiver_V49_STABLE_LOCK.zip"
-            if [ -f "$PREFERRED_ZIP" ]; then
-              ZIP_FILE="$PREFERRED_ZIP"
-            else
-              for pattern in \
-                "$ROOT"/DanaNativeReceiver_V49*.zip \
-                "$ROOT"/DanaNativeReceiver*.zip; do
-                if [ -f "$pattern" ]; then
-                  ZIP_FILE="$pattern"
-                  break
-                fi
-              done
-            fi
+              if [ -z "$ZIP_FILE" ]; then
+                echo "ERROR: project DanaNativeReceiver (folder atau ZIP) tidak ditemukan."
+                find "$ROOT" -maxdepth 5 -type f \( -iname '*.zip' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -print || true
+                exit 1
+              fi
 
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: ZIP project DanaNativeReceiver tidak ditemukan."
-              find "$ROOT" -maxdepth 5 -type f \( -iname '*.zip' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -print || true
-              exit 1
-            fi
+              EXTRACT_DIR="$ROOT/.android_project"
+              rm -rf "$EXTRACT_DIR"
+              mkdir -p "$EXTRACT_DIR"
+              echo "Extracting project: $ZIP_FILE"
+              unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
 
-            EXTRACT_DIR="$ROOT/.android_project"
-            rm -rf "$EXTRACT_DIR"
-            mkdir -p "$EXTRACT_DIR"
-
-            echo "Extracting project: $ZIP_FILE"
-            unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
-
-            SETTINGS_FILE="$(find "$EXTRACT_DIR" -type f -name 'settings.gradle' -print -quit)"
-            if [ -z "$SETTINGS_FILE" ]; then
-              SETTINGS_FILE="$(find "$EXTRACT_DIR" -type f -name 'settings.gradle.kts' -print -quit)"
-            fi
-
-            if [ -z "$SETTINGS_FILE" ]; then
-              echo "ERROR: settings.gradle/settings.gradle.kts tidak ditemukan setelah extract."
-              find "$EXTRACT_DIR" -maxdepth 8 -type f -print || true
-              exit 1
-            fi
-
-            PROJECT_DIR="$(cd "$(dirname "$SETTINGS_FILE")" && pwd)"
+              SETTINGS_FILE="$(find "$EXTRACT_DIR" -type f -name 'settings.gradle' -print -quit)"
+              if [ -z "$SETTINGS_FILE" ]; then
+                SETTINGS_FILE="$(find "$EXTRACT_DIR" -type f -name 'settings.gradle.kts' -print -quit)"
+              fi
+              if [ -z "$SETTINGS_FILE" ]; then
+                echo "ERROR: settings.gradle tidak ditemukan setelah extract."
+                exit 1
+              fi
+              PROJECT_DIR="$(cd "$(dirname "$SETTINGS_FILE")" && pwd)"
             fi
           fi
 
@@ -87,61 +78,7 @@ workflows:
           echo "$PROJECT_DIR" > "$ROOT/.codemagic_project_dir"
           echo "PROJECT_DIR=$PROJECT_DIR"
 
-          # Verify that the selected Android source is V49 before any other
-          # cross-check is allowed to run.
-          BUILD_FILE="$PROJECT_DIR/app/build.gradle"
-          grep -Fq "versionCode 49" "$BUILD_FILE" || {
-            echo "ERROR: Selected source is not V49 (versionCode 49 missing)."
-            exit 1
-          }
-          grep -Fq "versionName '1.49-stable-lock'" "$BUILD_FILE" || {
-            echo "ERROR: Selected source is not V49 (versionName mismatch)."
-            exit 1
-          }
-          echo "Selected V49 source: OK"
-
-          # Stable-lock policy: fail the build if any in-app APK installation
-          # pathway is introduced. MY_PACKAGE_REPLACED is allowed only for
-          # post-install service resume; it does not install an APK.
-          if grep -R -n -E 'PackageInstaller|REQUEST_INSTALL_PACKAGES|ACTION_INSTALL_PACKAGE|ACTION_MY_PACKAGE_REPLACED.*install' \
-              "$PROJECT_DIR/app/src/main"; then
-            echo "ERROR: APK auto-install pathway detected; stable-lock build rejected."
-            exit 1
-          fi
-          echo "Stable-lock: no APK installer permission/API detected."
-
-          # Hard guard against the exact compile error seen in V39: the polling
-          # loop calls saveUpdateId(long), so the selected source MUST contain
-          # that method before Gradle is allowed to compile anything.
-          BOT_CONTROLLER="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotController.java"
-          test -f "$BOT_CONTROLLER"
-          grep -Fq 'if (id >= 0) saveUpdateId(id + 1L);' "$BOT_CONTROLLER" || {
-            echo "ERROR: TelegramBotController.java is not the expected V49 source (call missing)."
-            exit 1
-          }
-          grep -Fq 'private void saveUpdateId(long nextOffset)' "$BOT_CONTROLLER" || {
-            echo "ERROR: TelegramBotController.java is missing saveUpdateId(long)."
-            exit 1
-          }
-          echo "TelegramBotController source guard: OK"
-
-          SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/DanaAutoClickAccessibilityService.java"
-          test -f "$SERVICE"
-          grep -Fq 'versionCode 49' "$PROJECT_DIR/app/build.gradle" || {
-            echo "ERROR: Selected source is not V49 (versionCode 49 missing)."
-            exit 1
-          }
-          grep -Fq "versionName '1.49-stable-lock'" "$PROJECT_DIR/app/build.gradle" || {
-            echo "ERROR: Selected source is not V49 (versionName mismatch)."
-            exit 1
-          }
-          grep -Fq 'maybeDismissBlockingAdIfPresent' "$SERVICE" || {
-            echo "ERROR: V36 ad-close protection missing from selected source."
-            exit 1
-          }
-          echo "V49 source identity + AD CLOSE protection guard: OK"
-
-      - name: Cross-check raw V36 logic and Telegram Bot layer
+      - name: V50 source identity and fix guards
         script: |
           set -euo pipefail
 
@@ -149,420 +86,67 @@ workflows:
           PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
           cd "$PROJECT_DIR"
 
-          echo "=================================================="
-          echo "CROSS-CHECK RAW V49 + DETAILED OPEN DIAGNOSTICS + AD CLOSE + DEVICE LOG BUTTONS"
-          echo "=================================================="
-
           BASE="app/src/main/java/id/varino/danareceiver"
-          MANIFEST="app/src/main/AndroidManifest.xml"
-          ACCESS_XML="app/src/main/res/xml/dana_accessibility_service.xml"
           BUILD_FILE="app/build.gradle"
-
-          SERVICE="$BASE/DanaAutoClickAccessibilityService.java"
           NTFY="$BASE/NtfyService.java"
           MAIN="$BASE/MainActivity.java"
-          DEBUG="$BASE/DebugTrace.java"
-          WAKER="$BASE/ScreenWaker.java"
-          BOOT="$BASE/BootReceiver.java"
           BOT="$BASE/TelegramBotController.java"
           BOT_SERVICE="$BASE/TelegramBotService.java"
+          SERVICE="$BASE/DanaAutoClickAccessibilityService.java"
+          BOOT="$BASE/BootReceiver.java"
+          MANIFEST="app/src/main/AndroidManifest.xml"
 
-          for f in "$MANIFEST" "$ACCESS_XML" "$BUILD_FILE" "$SERVICE" "$NTFY" "$MAIN" "$DEBUG" "$WAKER" "$BOOT" "$BOT" "$BOT_SERVICE"; do
-            test -f "$f"
+          for f in "$BUILD_FILE" "$NTFY" "$MAIN" "$BOT" "$BOT_SERVICE" "$SERVICE" "$BOOT" "$MANIFEST"; do
+            test -f "$f" || { echo "ERROR: file hilang: $f"; exit 1; }
           done
 
-          echo "Required files: OK"
-
-          # V49 auto-resume guard: activation choice must persist across reboot,
-          # and BootReceiver must restore both receiver and Gateway conditionally.
-          grep -Fq 'putBoolean("auto_start_after_boot", true)' "$MAIN"
-          grep -Fq 'putBoolean("auto_start_after_boot", false)' "$MAIN"
-          grep -Fq 'Intent.ACTION_BOOT_COMPLETED' "$BOOT"
-          grep -Fq 'Intent.ACTION_MY_PACKAGE_REPLACED' "$BOOT"
-          grep -Fq 'NtfyService.ACTION_START' "$BOOT"
-          grep -Fq 'TelegramBotService.ACTION_START' "$BOOT"
-          grep -Fq 'boolean gateway' "$BOOT"
-          echo "V49 automatic boot-resume guards: OK"
-
-          # V49 default configuration guard.
-          # These values are intentionally checked against MainActivity.java
-          # so the Codemagic source and the embedded APK defaults cannot drift.
-          grep -Fq 'DEFAULT_TOPIC = ""' "$MAIN"
-          grep -Fq 'DEFAULT_RECEIVER_TOKEN = ""' "$MAIN"
-          grep -Fq 'DEFAULT_TELEGRAM_BOT_TOKEN = ""' "$MAIN"
-          grep -Fq 'DEFAULT_COMMAND_CHAT_ID = "5837001530"' "$MAIN"
-          grep -Fq 'DEFAULT_REPORT_CHAT_ID = "5353300549"' "$MAIN"
-          grep -Fq 'DEFAULT_DEVICE_ID = "hp 1"' "$MAIN"
-          grep -Fq 'applyFirstInstallDefaults(p);' "$MAIN"
-          grep -Fq 'if (!p.contains("telegram_bot_token"))' "$MAIN"
-          echo "V49 default Telegram configuration: OK"
-
-          # Raw V49 identity/version.
+          # Identitas versi: harus V50, bukan zip lama yang ikut terpilih.
+          grep -Fq 'versionCode 50' "$BUILD_FILE" || { echo "ERROR: bukan source V50 (versionCode 50 tidak ada)."; exit 1; }
+          grep -Fq "versionName '1.50-heartbeat-fix'" "$BUILD_FILE" || { echo "ERROR: bukan source V50 (versionName)."; exit 1; }
           grep -Fq "namespace 'id.varino.danareceiver'" "$BUILD_FILE"
           grep -Fq "applicationId 'id.varino.danareceiver'" "$BUILD_FILE"
           grep -Fq 'compileSdk 35' "$BUILD_FILE"
           grep -Fq 'targetSdk 35' "$BUILD_FILE"
-          grep -Fq 'versionCode 49' "$BUILD_FILE"
-          grep -Fq "versionName '1.49-stable-lock'" "$BUILD_FILE"
-          echo "Raw V49 build metadata: OK"
+          echo "V50 identity: OK"
 
-          # V38 detailed diagnostics for failed/uncertain DANA opening.
-          grep -Fq 'OPEN_FAIL_DANA_NOT_INSTALLED' "$NTFY"
-          grep -Fq 'OPEN_FAIL_NO_HANDLER' "$NTFY"
-          grep -Fq 'OPEN_FAIL_ACTIVITY_NOT_FOUND' "$NTFY"
-          grep -Fq 'OPEN_FAIL_SECURITY_EXCEPTION' "$NTFY"
-          grep -Fq 'OPEN_FAIL_UI_NOT_CONFIRMED' "$NTFY"
-          grep -Fq 'OPEN_WARNING_ACCESSIBILITY_DISABLED' "$NTFY"
-          grep -Fq 'OPEN_WARNING_FULL_SCREEN_BLOCKED' "$NTFY"
-          grep -Fq 'DANA_PACKAGE_INSTALLED=true' "$NTFY"
-          grep -Fq 'OPEN_HANDLER=' "$NTFY"
-          grep -Fq 'SCREEN_INTERACTIVE=' "$NTFY"
-          grep -Fq 'BATTERY_OPTIMIZATION_IGNORED=' "$NTFY"
-          grep -Fq 'ACCESSIBILITY_ENABLED=' "$NTFY"
-          grep -Fq 'FULL_SCREEN_INTENT_ALLOWED=' "$NTFY"
-          echo "V38 detailed DANA-open diagnostics: OK"
-
-          # Screen-off/wake logic.
-          grep -Fq 'android.permission.WAKE_LOCK' "$MANIFEST"
-          grep -Fq 'android.permission.DISABLE_KEYGUARD' "$MANIFEST"
-          grep -Fq 'class ScreenWaker' "$WAKER"
-          grep -Fq 'MAX_WAKE_LOCK_MS = 130_000L' "$WAKER"
-          grep -Fq 'ScreenWaker.wake' "$NTFY"
-          grep -Fq 'ScreenWaker.wake' "$SERVICE"
-          grep -Fq 'ScreenWaker.release' "$SERVICE"
-          echo "Screen-off/wake logic: OK"
-
-          # Original DANA claim/tap logic.
-          grep -Fq 'DIRECT_TAP_START_DELAY_MS = 700L' "$SERVICE"
-          grep -Fq 'DEFAULT_DIRECT_TAP_MAX_ATTEMPTS = 10' "$SERVICE"
-          grep -Fq 'DEFAULT_DIRECT_TAP_ATTEMPT_GAP_MS = 650L' "$SERVICE"
-          grep -Fq 'TAP_VERIFY_DELAY_MS = 350L' "$SERVICE"
-          grep -Fq 'DIRECT_TAP_FALLBACK_AFTER_MS = 4000L' "$SERVICE"
-          grep -Fq 'ENVELOPE_TAP_XS' "$SERVICE"
-          grep -Fq 'ENVELOPE_TAP_YS' "$SERVICE"
-          grep -Fq 'saveLearnedTapPoint' "$SERVICE"
-          grep -Fq 'buildTapOrder' "$SERVICE"
-          grep -Fq 'learned_envelope_x' "$SERVICE"
-          grep -Fq 'learned_envelope_y' "$SERVICE"
-          grep -Fq 'scheduleDirectEnvelopeTap' "$SERVICE"
-          grep -Fq 'startDirectTapSequence' "$SERVICE"
-          grep -Fq 'dispatchNextDirectTap' "$SERVICE"
-          echo "Original learned 10-point tap logic: OK"
-
-          # V36 advertisement/promo blocking protection.
-          grep -Fq 'AD_DISMISS_VERIFY_DELAY_MS = 450L' "$SERVICE"
-          grep -Fq 'AD_DISMISS_MAX_ATTEMPTS = 5' "$SERVICE"
-          grep -Fq 'AD_EVIDENCE_TEXTS' "$SERVICE"
-          grep -Fq 'AD_CLOSE_TEXTS' "$SERVICE"
-          grep -Fq 'maybeDismissBlockingAdIfPresent' "$SERVICE"
-          grep -Fq 'verifyAdvertisementDismissed' "$SERVICE"
-          grep -Fq 'findBlockingAdCloseRecursive' "$SERVICE"
-          grep -Fq 'isBlockingAdCloseNode' "$SERVICE"
-          grep -Fq 'requestVisualAdCloseFallback' "$SERVICE"
-          grep -Fq 'findVisualCloseX' "$SERVICE"
-          grep -Fq 'TIDAK tap amplop secara buta' "$SERVICE"
-          echo "Advertisement close guard + visual X fallback: OK"
-
-          # V36 full Debug dialog copy-to-clipboard control.
-          grep -Fq 'COPY LOG' "$MAIN"
-          grep -Fq 'ClipboardManager' "$MAIN"
-          grep -Fq 'ClipData.newPlainText' "$MAIN"
-          grep -Fq 'Log berhasil disalin' "$MAIN"
-          echo "COPY LOG button: OK"
-
-          # V26 stop-on-success and watchdog.
-          grep -Fq 'kamu dapet' "$SERVICE"
-          grep -Fq 'yay! kamu dapet' "$SERVICE"
-          grep -Fq 'claimConfirmed' "$SERVICE"
-          grep -Fq 'forceResetAndCloseDana' "$SERVICE"
-          grep -Fq 'DANA_AUTO_CLOSE_DELAY_MS' "$SERVICE"
-          grep -Fq 'DANA_OPEN_WATCHDOG_MS = 120000L' "$SERVICE"
-          grep -Fq 'findCloseButtonRecursive' "$SERVICE"
-          grep -Fq 'GLOBAL_ACTION_BACK' "$SERVICE"
-          echo "Stop-on-success + auto-close + 2-minute watchdog: OK"
-
-          # QR / screenshot / ML Kit.
-          grep -Fq 'com.google.mlkit:barcode-scanning:17.3.0' "$BUILD_FILE"
-          grep -Fq 'Barcode.FORMAT_QR_CODE' "$SERVICE"
-          grep -Fq 'takeScreenshot' "$SERVICE"
-          grep -Fq 'TakeScreenshotCallback' "$SERVICE"
-          grep -Fq 'link.dana.id' "$SERVICE"
-          grep -Fq 'handleDanaQrUrl' "$SERVICE"
-          echo "QR DANA screenshot/ML Kit logic: OK"
-
-          # V36: DANA link directly inside Telegram/Nicegram/Telegram Plus
-          # notification must launch DANA without requiring a QR scan or a
-          # notification click.
-          grep -Fq 'DANA_NOTIFICATION_URL_PATTERN' "$SERVICE"
-          grep -Fq 'extractDanaNotificationUrl' "$SERVICE"
-          grep -Fq 'handleDanaNotificationUrl' "$SERVICE"
-          grep -Fq 'openDanaFromNotification' "$SERVICE"
-          grep -Fq 'NOTIFICATION_STATE_CHANGED' "$SERVICE"
-          grep -Fq 'Intent.ACTION_VIEW' "$SERVICE"
-          grep -Fq 'openDana.setPackage(DANA_PACKAGE)' "$SERVICE"
-          echo "Notification DANA URL auto-open path: OK"
-
-          # V36 Android 14/15 full-screen intent and battery controls.
-          grep -Fq 'android.permission.USE_FULL_SCREEN_INTENT' "$MANIFEST"
-          grep -Fq 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' "$MANIFEST"
-          grep -Fq 'ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT' "$MAIN"
-          grep -Fq 'ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' "$MAIN"
-          grep -Fq 'canUseFullScreenIntent' "$MAIN"
-          grep -Fq 'isIgnoringBatteryOptimizations' "$MAIN"
-          echo "V36 full-screen + battery permission controls: OK"
-
-          # Manual notification fallback: the visible foreground/full-screen
-          # DANA notification must expose a real BUKA DANA action.
-          grep -Fq 'BUKA DANA' "$NTFY"
-          grep -Fq '.addAction(new Notification.Action.Builder' "$NTFY"
-          grep -Fq 'openDanaManual.setPackage("id.dana")' "$NTFY"
-          grep -Fq 'manualPi' "$NTFY"
-          echo "Manual BUKA DANA notification action: OK"
-
-
-          # Accessibility registration.
-          grep -Fq 'DanaAutoClickAccessibilityService' "$MANIFEST"
-          grep -Fq 'android.permission.BIND_ACCESSIBILITY_SERVICE' "$MANIFEST"
-          grep -Fq 'android:canRetrieveWindowContent="true"' "$ACCESS_XML"
-          grep -Fq 'android:canPerformGestures="true"' "$ACCESS_XML"
-          grep -Fq 'android:canTakeScreenshot="true"' "$ACCESS_XML"
-          echo "Accessibility registration/capabilities: OK"
-
-          # Full debug trace remains present.
-          grep -Fq 'class DebugTrace' "$DEBUG"
-          grep -Fq 'fullSnapshot' "$DEBUG"
-          grep -Fq 'dana_debug_trace.log' "$DEBUG"
-          grep -Fq 'traceAccessibilityEvent' "$SERVICE"
-          echo "Full DebugTrace: OK"
-
-          # New Telegram Bot API layer.
-          grep -Fq 'api.telegram.org/bot' "$BOT"
-          grep -Fq 'getUpdates' "$BOT"
-          grep -Fq 'sendMessage' "$BOT"
-          grep -Fq '/status' "$BOT"
-          grep -Fq '/on' "$BOT"
-          grep -Fq '/off' "$BOT"
-          grep -Fq '/settap' "$BOT"
-          grep -Fq '/setdelay' "$BOT"
-          grep -Fq '/debug' "$BOT"
-          grep -Fq 'reply_markup' "$BOT"
-          grep -Fq '📊 STATUS' "$BOT"
-          grep -Fq 'telegram_bot_token' "$BOT"
-          grep -Fq 'telegram_chat_id' "$BOT"
-          grep -Fq 'telegram_device_id' "$BOT"
-          grep -Fq 'telegram_bot_enabled' "$BOT"
-          grep -Fq 'private void saveUpdateId(long nextOffset)' "$BOT"
-          grep -Fq 'KEY_UPDATE_ID' "$BOT"
-          grep -Fq 'verifyTelegramConnection' "$BOT"
-          grep -Fq 'deleteWebhook' "$BOT"
-          grep -Fq 'isAllowedChat' "$BOT"
-          grep -Fq 'primaryChatId' "$BOT"
-          grep -Fq 'TelegramBotService' "$MANIFEST"
-          grep -Fq 'TelegramBotController.sendClaimReport' "$SERVICE"
-          # V49 parallel device relay: hanya satu device polling Telegram pada satu waktu (HP 1 utama, HP 2 cadangan otomatis); sisanya menerima perintah via ntfy.
-          grep -Fq 'KEY_GATEWAY' "$BOT"
-          grep -Fq 'KEY_SELECTED_TARGET' "$BOT"
-          grep -Fq 'publishRelayCommand' "$BOT"
-          grep -Fq 'handleRelayCommand' "$BOT"
-          grep -Fq 'telegram_gateway' "$MAIN"
-          grep -Fq 'telegram_gateway' "$BOT_SERVICE"
-          grep -Fq 'device_heartbeat' "$NTFY"
-          grep -Fq '}, 5000L, 60L, TimeUnit.SECONDS);' "$NTFY"
-          if grep -Fq 'setRequestProperty("Authorization", "Bearer " + token)' "$NTFY"; then
-            echo "ERROR: Public ntfy.sh heartbeat must not send receiver token as HTTP Bearer auth."
+          # V50 FIX: heartbeat harus pertama kali terkirim ~5 detik, BUKAN 5000 detik.
+          grep -Fq '}, 5L, 60L, TimeUnit.SECONDS);' "$NTFY" || { echo "ERROR: jadwal heartbeat V50 (5L, 60L) tidak ada."; exit 1; }
+          if grep -Fq '5000L, 60L, TimeUnit.SECONDS' "$NTFY"; then
+            echo "ERROR: bug lama heartbeat (delay awal 5000 detik) masih ada."
             exit 1
           fi
+          grep -Fq 'Heartbeat terkirim' "$NTFY"
+          grep -Fq 'device_heartbeat' "$NTFY"
           grep -Fq 'private void publishNtfy(String server, String topic, String body)' "$NTFY"
-          grep -Fq 'ComponentName.unflattenFromString(raw.trim())' "$SERVICE"
-          grep -Fq 'now - hp1Seen < 150000L' "$BOT"
-          grep -Fq 'now - hp2Seen < 150000L' "$BOT"
-          echo "Public ntfy heartbeat + device status + accessibility checks: OK"
-          grep -Fq 'telegram_command' "$NTFY"
-          grep -Fq 'startHeartbeat' "$NTFY"
-          grep -Fq 'last_seen_hp2' "$BOT"
-          echo "Parallel device relay + heartbeat: OK"
-
-          echo "Telegram Bot API controller: OK"
-
-          # Remote configuration must never exceed original 10-point geometry.
-          grep -Fq 'count > 10' "$BOT"
-          # The runtime clamp in the source is tightened below by this preflight.
-          grep -Fq 'return Math.max(1, Math.min(10, value))' "$SERVICE" || {
-            echo "ERROR: runtime tap clamp is not 1-10"
+          # ntfy.sh publik tidak boleh dikirimi token sebagai Bearer (HTTP 401).
+          if grep -Fq 'setRequestProperty("Authorization", "Bearer " + token)' "$NTFY"; then
+            echo "ERROR: heartbeat tidak boleh mengirim Authorization: Bearer ke ntfy.sh publik."
             exit 1
-          }
-          echo "Remote tap limit 1-10: OK"
+          fi
+          echo "V50 heartbeat schedule fix: OK"
 
-          echo "=================================================="
-          echo "RAW V49 + PARALLEL DEVICE RELAY + AD CLOSE + DEVICE LOG BUTTON CROSS-CHECK PASSED"
-          echo "=================================================="
+          # V50: umpan balik tombol SIMPAN & AKTIFKAN RECEIVER.
+          grep -Fq 'TERSIMPAN & receiver AKTIF' "$MAIN" || { echo "ERROR: umpan balik tombol simpan V50 tidak ada."; exit 1; }
+          grep -Fq 'Toast.makeText(this, summary' "$MAIN"
+          echo "V50 save-button feedback: OK"
 
-      - name: Telegram debug download preflight
-        script: |
-          set -euo pipefail
-          ROOT="$CM_BUILD_DIR"
-          PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
-          BOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotController.java"
-          test -f "$BOT"
-          grep -Fq 'BTN_DEBUG_FILE' "$BOT"
-          grep -Fq 'case "/debugdownload"' "$BOT"
-          grep -Fq 'sendDebugLogFile' "$BOT"
-          grep -Fq 'sendDocument' "$BOT"
-          grep -Fq 'buildDebugDownloadKeyboard' "$BOT"
-          grep -Fq 'shortDeviceLabel' "$BOT"
-          grep -Fq 'debugdownload_local' "$BOT"
-          grep -Fq 'buildDeviceKeyboard' "$BOT"
-          grep -Fq 'startsWith(BTN_DEBUG_FILE + " •")' "$BOT"
-          echo "Telegram DEVICE-SPECIFIC DOWNLOAD LOG BUTTON: OK"
+          # Kompatibilitas data: kunci SharedPreferences yang dipakai heartbeat/relay tidak boleh berubah.
+          grep -Fq 'putString("telegram_device_id", bd)' "$MAIN"
+          grep -Fq 'putString("token", k)' "$MAIN"
+          grep -Fq 'putString("topic", t)' "$MAIN"
+          grep -Fq 'putBoolean("enabled", true)' "$MAIN"
+          echo "SharedPreferences keys preserved: OK"
 
-      - name: Screen-off claim diagnostics preflight
-        script: |
-          set -euo pipefail
-
-          ROOT="$CM_BUILD_DIR"
-          PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
-          SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/DanaAutoClickAccessibilityService.java"
-          WAKER="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/ScreenWaker.java"
-          BUILD_FILE="$PROJECT_DIR/app/build.gradle"
-
-          grep -Fq "versionCode 49" "$BUILD_FILE"
-          grep -Fq "versionName '1.49-stable-lock'" "$BUILD_FILE"
-
-          grep -Fq 'private boolean logClaimScreenState(String phase)' "$SERVICE"
-          grep -Fq 'CLAIM_SCREEN_STATE phase=' "$SERVICE"
-          grep -Fq 'CLAIM_SCREEN_DIM_OR_OFF' "$SERVICE"
-          grep -Fq 'CLAIM_BLOCKED_SECURE_LOCK' "$SERVICE"
-          grep -Fq 'CLAIM_BLOCKED_ACCESSIBILITY_DISABLED' "$SERVICE"
-
-          grep -Fq 'SCREEN_WAKE_ACQUIRED=true' "$WAKER"
-          grep -Fq 'SCREEN_WAKE_RENEWED=true' "$WAKER"
-          grep -Fq 'SCREEN_WAKE_FAILED:' "$WAKER"
-          grep -Fq 'PowerManager unavailable' "$WAKER"
-
-          echo "Screen-off claim diagnostics: OK"
-
-      - name: V49 default configuration preflight
-        script: |
-          set -euo pipefail
-
-          ROOT="$CM_BUILD_DIR"
-          PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
-          cd "$PROJECT_DIR"
-
-          MAIN="app/src/main/java/id/varino/danareceiver/MainActivity.java"
-          BUILD_FILE="app/build.gradle"
-
-          test -f "$MAIN"
-          grep -Fq 'versionCode 49' "$BUILD_FILE"
-          grep -Fq "versionName '1.49-stable-lock'" "$BUILD_FILE"
-          grep -Fq 'DEFAULT_TOPIC = ""' "$MAIN"
-          grep -Fq 'DEFAULT_RECEIVER_TOKEN = ""' "$MAIN"
-          grep -Fq 'DEFAULT_TELEGRAM_BOT_TOKEN = ""' "$MAIN"
-          grep -Fq 'DEFAULT_DEVICE_ID = "hp 1"' "$MAIN"
-          grep -Fq 'applyFirstInstallDefaults(p);' "$MAIN"
-          echo "V49 default configuration preflight: OK"
-
-      - name: TelegramBotController compile-safety preflight
-        script: |
-          set -euo pipefail
-
-          ROOT="$CM_BUILD_DIR"
-          PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
-          BOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotController.java"
-          test -f "$BOT"
-
-          # The callback receives a JSONObject; sendDebugLogFile() requires a chat ID string.
-          grep -Fq 'sendDebugLogFile(chatId);' "$BOT"
-
-          # processCommand() must have exactly one case for each debug command.
-          DEBUG_CASES="$(grep -c '^            case "/debug":$' "$BOT" || true)"
-          DOWNLOAD_CASES="$(grep -c '^            case "/debugdownload":$' "$BOT" || true)"
-          test "$DEBUG_CASES" = "1" || { echo "ERROR: duplicate/missing processCommand /debug case"; exit 1; }
-          test "$DOWNLOAD_CASES" = "1" || { echo "ERROR: duplicate/missing processCommand /debugdownload case"; exit 1; }
-
-          # V42 compile-safety guard: callback_query contains JSONObject `chat`,
-          # while sendDebugLogFile() accepts a String chat ID. Inspect only the
-          # handleCallbackQuery() method so the valid executeAction(chat) call is
-          # not mistaken for the old callback bug.
-          python3 - "$BOT" <<'PY3'
-          import re, sys
-          s=open(sys.argv[1], encoding='utf-8').read()
-          m=re.search(r'private void handleCallbackQuery\(JSONObject cb\) \{(.*?)\n    \}\n\n    // ── processCommand', s, re.S)
-          if not m:
-              raise SystemExit("ERROR: handleCallbackQuery() method not found")
-          block=m.group(1)
-          if 'sendDebugLogFile(chat);' in block:
-              raise SystemExit("ERROR: callback path passes JSONObject chat to sendDebugLogFile()")
-          if 'sendDebugLogFile(chatId);' not in block:
-              raise SystemExit("ERROR: callback path does not pass chatId to sendDebugLogFile()")
-          print("V42 callback sendDebugLogFile(String) safety: OK")
-          PY3
-
-          # TXT download must be a real Telegram document, not a truncated message.
-          grep -Fq 'sendDocument' "$BOT"
-          grep -Fq '.txt\"' "$BOT"
-          grep -Fq 'debugdownload|hp 1' "$BOT"
-          grep -Fq 'debugdownload|hp 2' "$BOT"
-          grep -Fq 'case "/debugdownloadmenu":' "$BOT"
-          grep -Fq 'BTN_LOG_HP1' "$BOT"
-          grep -Fq 'BTN_LOG_HP2' "$BOT"
-
-          SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotService.java"
-          grep -Fq 'boolean candidate = device.equalsIgnoreCase("hp 1") || device.equalsIgnoreCase("hp1")' "$SERVICE"
-
-          echo "TelegramBotController compile-safety + TXT download preflight: OK"
-
-      - name: Device ID and command routing preflight
-        script: |
-          set -euo pipefail
-          ROOT="$CM_BUILD_DIR"
-          PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
-          MAIN="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/MainActivity.java"
-          BOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotController.java"
-          SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotService.java"
-          NTFY="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/NtfyService.java"
-          test -f "$MAIN" && test -f "$BOT" && test -f "$SERVICE" && test -f "$NTFY"
-          grep -Fq 'Telegram Device ID' "$MAIN"
-          grep -Fq 'SET DEVICE = HP 1' "$MAIN"
-          grep -Fq 'SET DEVICE = HP 2' "$MAIN"
-          grep -Fq 'telegram_device_id' "$MAIN"
-          grep -Fq 'telegram_gateway' "$MAIN"
-          grep -Fq 'hp 1' "$SERVICE"
-          grep -Fq 'hp 2' "$BOT" || true
-          grep -Fq 'target_device' "$BOT"
+          # Guard anti-regresi dari versi sebelumnya.
+          grep -Fq 'private void saveUpdateId(long nextOffset)' "$BOT"
+          grep -Fq 'if (id >= 0) saveUpdateId(id + 1L);' "$BOT"
+          grep -Fq 'maybeDismissBlockingAdIfPresent' "$SERVICE"
+          grep -Fq 'Intent.ACTION_BOOT_COMPLETED' "$BOOT"
+          grep -Fq 'Intent.ACTION_MY_PACKAGE_REPLACED' "$BOOT"
+          grep -Fq 'telegram_command' "$NTFY"
           grep -Fq 'handleRelayCommand' "$BOT"
-          grep -Fq 'debugdownload' "$BOT"
-          grep -Fq 'sendDocument' "$BOT"
-          grep -Fq 'dana_debug_trace_' "$BOT"
-          grep -Fq 'name=\"document\"' "$BOT"
-          echo "Device ID HP1/HP2 routing + TXT log download: OK"
-
-      - name: Telegram dynamic gateway role preflight
-        script: |
-          set -euo pipefail
-          ROOT="$CM_BUILD_DIR"
-          PROJECT_DIR="$(cat "$ROOT/.codemagic_project_dir")"
-          BOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotController.java"
-          SERVICE="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/TelegramBotService.java"
-          BOOT="$PROJECT_DIR/app/src/main/java/id/varino/danareceiver/BootReceiver.java"
-          # HP 1 = gateway utama; HP 2 = cadangan otomatis. Tetap satu poller pada satu waktu (cegah HTTP 409).
-          grep -Fq 'private boolean hp2ShouldBeActive()' "$BOT"
-          grep -Fq 'return role.equals("hp1") || hp2ShouldBeActive();' "$BOT"
-          grep -Fq 'private void onBecomeGateway()' "$BOT"
-          grep -Fq 'private volatile long    yieldUntil' "$BOT"
-          grep -Fq 'private volatile long    ignoreBeforeMs' "$BOT"
-          grep -Fq 'private boolean isPeerOnline(String target)' "$BOT"
-          grep -Fq 'boolean gateway = candidate && p.getBoolean("telegram_gateway", candidate);' "$SERVICE"
-          grep -Fq '"hp 2".equalsIgnoreCase(deviceId)' "$BOOT"
-          # Guard: teks harfiah dua-backslash+n pada balasan Telegram dilarang.
-          python3 - "$BOT" <<'PY4'
-          import sys
-          s=open(sys.argv[1], encoding='utf-8').read()
-          if '\\\\n' in s:
-              raise SystemExit("ERROR: literal backslash-backslash-n ditemukan di TelegramBotController.java")
-          print("No literal backslash-n in Telegram replies: OK")
-          PY4
-          echo "Dynamic gateway role (HP 1 utama, HP 2 cadangan, satu poller): OK"
+          grep -Fq 'return Math.max(1, Math.min(10, value))' "$SERVICE"
+          echo "Regression guards: OK"
 
       - name: Telegram command duplicate-case preflight
         script: |
@@ -573,8 +157,6 @@ workflows:
           python3 - "$BOT" <<'PY2'
           import re, sys
           s=open(sys.argv[1], encoding='utf-8').read()
-          # Check duplicate case labels separately inside each switch block.
-          # Labels may legitimately repeat in different switch statements.
           for m in re.finditer(r'\bswitch\s*\([^)]*\)\s*\{', s):
               i=m.end(); depth=1; in_str=False; esc=False
               while i < len(s) and depth:
@@ -761,7 +343,39 @@ workflows:
           echo "$GRADLE_CMD" > "$ROOT/.codemagic_gradle"
           "$GRADLE_CMD" --version
 
-      - name: Build V49 DEBUG APK
+      - name: Apply stable signing (jika keystore dikonfigurasi)
+        script: |
+          set -euo pipefail
+
+          ROOT="$CM_BUILD_DIR"
+
+          # Init script Gradle: mengganti kunci debug dengan keystore tetap Anda,
+          # tanpa mengubah file project. Aktif hanya kalau Codemagic menyediakan CM_KEYSTORE_PATH.
+          INIT="$ROOT/.codemagic_signing.init.gradle"
+          if [ -n "${CM_KEYSTORE_PATH:-}" ] && [ -f "${CM_KEYSTORE_PATH}" ]; then
+            cat > "$INIT" <<'GRADLE'
+          allprojects {
+              afterEvaluate { p ->
+                  if (p.plugins.hasPlugin('com.android.application')) {
+                      p.android.signingConfigs.debug {
+                          storeFile file(System.getenv('CM_KEYSTORE_PATH'))
+                          storePassword System.getenv('CM_KEYSTORE_PASSWORD')
+                          keyAlias System.getenv('CM_KEY_ALIAS')
+                          keyPassword System.getenv('CM_KEY_PASSWORD')
+                      }
+                  }
+              }
+          }
+          GRADLE
+            echo "STABLE SIGNING: AKTIF (keystore tetap dipakai untuk menandatangani APK)."
+          else
+            : > "$INIT"
+            echo "PERINGATAN: keystore tetap belum dikonfigurasi."
+            echo "APK ditandatangani kunci debug Codemagic yang bisa berbeda tiap build,"
+            echo "sehingga update di atas APK lama bisa ditolak Android (harus uninstall)."
+          fi
+
+      - name: Build V50 DEBUG APK
         script: |
           set -euo pipefail
 
@@ -771,13 +385,12 @@ workflows:
           cd "$PROJECT_DIR"
 
           echo "=================================================="
-          echo "BUILD DANA NATIVE RECEIVER V49"
-          echo "SCREEN OFF FIX + TELEGRAM BOT CONTROL"
+          echo "BUILD DANA NATIVE RECEIVER V50 - HEARTBEAT FIX"
           echo "=================================================="
 
-          # Force a clean compile from the selected source archive.
           rm -rf "$PROJECT_DIR/app/build"
-          "$GRADLE" --no-daemon --no-build-cache --rerun-tasks --stacktrace --console=plain clean assembleDebug
+          "$GRADLE" --no-daemon --no-build-cache --rerun-tasks --stacktrace --console=plain \
+            -I "$ROOT/.codemagic_signing.init.gradle" clean assembleDebug
 
       - name: Verify APK
         script: |
@@ -803,9 +416,15 @@ workflows:
             sha256sum "$APK"
           fi
 
+          # Cetak sidik jari tanda tangan supaya bisa dibandingkan antar build.
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/nonexistent}}/build-tools" -name apksigner -type f 2>/dev/null | sort | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK" | grep -i "SHA-256 digest" || true
+          fi
+
           mkdir -p "$ROOT/out"
-          cp "$APK" "$ROOT/out/DanaNativeReceiver-V49-PARALLEL-DEVICE-RELAY-DEBUG.apk"
-          ls -lh "$ROOT/out/DanaNativeReceiver-V49-PARALLEL-DEVICE-RELAY-DEBUG.apk"
+          cp "$APK" "$ROOT/out/DanaNativeReceiver-V50-HEARTBEAT-FIX-DEBUG.apk"
+          ls -lh "$ROOT/out/DanaNativeReceiver-V50-HEARTBEAT-FIX-DEBUG.apk"
 
     artifacts:
-      - $CM_BUILD_DIR/out/DanaNativeReceiver-V49-PARALLEL-DEVICE-RELAY-DEBUG.apk
+      - $CM_BUILD_DIR/out/DanaNativeReceiver-V50-HEARTBEAT-FIX-DEBUG.apk

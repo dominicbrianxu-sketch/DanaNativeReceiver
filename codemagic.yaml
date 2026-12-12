@@ -141,6 +141,13 @@ workflows:
           grep -Fq 'public static void sendFailureReport' "$BOT" || { echo "ERROR: sendFailureReport V51 tidak ada."; exit 1; }
           grep -Fq 'pending_dana_sender' "$NTFY" || { echo "ERROR: meta pengirim V51 tidak ada di NtfyService."; exit 1; }
           echo "V51 claim reports: OK"
+          grep -Fq 'startAutoClickGuard' "$NTFY" || { echo "ERROR: penjaga Auto Klik V51 tidak ada."; exit 1; }
+          echo "V51 auto-click guard: OK"
+          grep -Fq 'ACTION_KEEPALIVE' "$NTFY" || { echo "ERROR: keepalive V51 tidak ada."; exit 1; }
+          grep -Fq 'ACTION_KEEPALIVE' "$BOOT" || { echo "ERROR: keepalive V51 tidak ada di BootReceiver."; exit 1; }
+          echo "V51 keepalive: OK"
+          grep -Fq 'last_ntfy_event_epoch' "$NTFY" || { echo "ERROR: replay ntfy V51 tidak ada."; exit 1; }
+          echo "V51 ntfy replay: OK"
 
           # Kompatibilitas data: kunci SharedPreferences yang dipakai heartbeat/relay tidak boleh berubah.
           grep -Fq 'putString("telegram_device_id", bd)' "$MAIN"

@@ -1,6 +1,6 @@
 workflows:
-  dana-native-receiver-v51-autoclick-remote:
-    name: DanaNativeReceiver V51 - AUTO KLIK REMOTE
+  dana-native-receiver-v54-baked-config:
+    name: DanaNativeReceiver V54 - CONFIG TERTANAM + KONEKSI TAHAN PUTUS
     max_build_duration: 120
     instance_type: mac_mini_m2
 
@@ -39,7 +39,7 @@ workflows:
               echo "Android project detected in nested directory."
             else
               ZIP_FILE=""
-              PREFERRED_ZIP="$ROOT/DanaNativeReceiver_V51_AUTOCLICK_REMOTE.zip"
+              PREFERRED_ZIP="$ROOT/DanaNativeReceiver_V54_BAKED_CONFIG.zip"
               if [ -f "$PREFERRED_ZIP" ]; then
                 ZIP_FILE="$PREFERRED_ZIP"
               else
@@ -78,7 +78,7 @@ workflows:
           echo "$PROJECT_DIR" > "$ROOT/.codemagic_project_dir"
           echo "PROJECT_DIR=$PROJECT_DIR"
 
-      - name: V50 source identity and fix guards
+      - name: V54 source identity and fix guards
         script: |
           set -euo pipefail
 
@@ -100,17 +100,17 @@ workflows:
             test -f "$f" || { echo "ERROR: file hilang: $f"; exit 1; }
           done
 
-          # Identitas versi: harus V50, bukan zip lama yang ikut terpilih.
-          grep -Fq 'versionCode 51' "$BUILD_FILE" || { echo "ERROR: bukan source V51 (versionCode 51 tidak ada)."; exit 1; }
-          grep -Fq "versionName '1.51-autoclick-remote'" "$BUILD_FILE" || { echo "ERROR: bukan source V51 (versionName)."; exit 1; }
+          # Identitas versi: harus V54, bukan zip lama yang ikut terpilih.
+          grep -Fq 'versionCode 54' "$BUILD_FILE" || { echo "ERROR: bukan source V54 (versionCode 54 tidak ada)."; exit 1; }
+          grep -Fq "versionName '1.54-baked-config'" "$BUILD_FILE" || { echo "ERROR: bukan source V54 (versionName)."; exit 1; }
           grep -Fq "namespace 'id.varino.danareceiver'" "$BUILD_FILE"
           grep -Fq "applicationId 'id.varino.danareceiver'" "$BUILD_FILE"
           grep -Fq 'compileSdk 35' "$BUILD_FILE"
           grep -Fq 'targetSdk 35' "$BUILD_FILE"
-          echo "V51 identity: OK"
+          echo "V54 identity: OK"
 
           # V50 FIX: heartbeat harus pertama kali terkirim ~5 detik, BUKAN 5000 detik.
-          grep -Fq '}, 5L, 60L, TimeUnit.SECONDS);' "$NTFY" || { echo "ERROR: jadwal heartbeat V50 (5L, 60L) tidak ada."; exit 1; }
+          grep -Fq '}, 3L, 5L, TimeUnit.SECONDS);' "$NTFY" || { echo "ERROR: jadwal heartbeat V53 (3L, 5L tick) tidak ada."; exit 1; }
           if grep -Fq '5000L, 60L, TimeUnit.SECONDS' "$NTFY"; then
             echo "ERROR: bug lama heartbeat (delay awal 5000 detik) masih ada."
             exit 1
@@ -130,31 +130,45 @@ workflows:
           grep -Fq 'Toast.makeText(this, summary' "$MAIN"
           echo "V50 save-button feedback: OK"
 
-          # V51: Auto Klik bisa dinyalakan dari bot Telegram (butuh WRITE_SECURE_SETTINGS lewat ADB sekali).
-          grep -Fq 'public static String tryEnable' "$SERVICE" || { echo "ERROR: tryEnable V51 tidak ada."; exit 1; }
-          grep -Fq 'case "/autoklik"' "$BOT" || { echo "ERROR: perintah /autoklik V51 tidak ada."; exit 1; }
-          grep -Fq 'android.permission.WRITE_SECURE_SETTINGS' "$MANIFEST" || { echo "ERROR: izin WRITE_SECURE_SETTINGS tidak ada."; exit 1; }
-          echo "V51 remote auto-click: OK"
-
-          # V51: laporan hasil klaim (nominal, pengirim, grup, penyebab gagal + log).
-          grep -Fq 'public static String extractAmount' "$BOT" || { echo "ERROR: extractAmount V51 tidak ada."; exit 1; }
-          grep -Fq 'public static void sendFailureReport' "$BOT" || { echo "ERROR: sendFailureReport V51 tidak ada."; exit 1; }
-          grep -Fq 'pending_dana_sender' "$NTFY" || { echo "ERROR: meta pengirim V51 tidak ada di NtfyService."; exit 1; }
-          echo "V51 claim reports: OK"
-          grep -Fq 'startAutoClickGuard' "$NTFY" || { echo "ERROR: penjaga Auto Klik V51 tidak ada."; exit 1; }
-          echo "V51 auto-click guard: OK"
-          grep -Fq 'ACTION_KEEPALIVE' "$NTFY" || { echo "ERROR: keepalive V51 tidak ada."; exit 1; }
-          grep -Fq 'ACTION_KEEPALIVE' "$BOOT" || { echo "ERROR: keepalive V51 tidak ada di BootReceiver."; exit 1; }
-          echo "V51 keepalive: OK"
-          grep -Fq 'last_ntfy_event_epoch' "$NTFY" || { echo "ERROR: replay ntfy V51 tidak ada."; exit 1; }
-          echo "V51 ntfy replay: OK"
-
           # Kompatibilitas data: kunci SharedPreferences yang dipakai heartbeat/relay tidak boleh berubah.
           grep -Fq 'putString("telegram_device_id", bd)' "$MAIN"
           grep -Fq 'putString("token", k)' "$MAIN"
           grep -Fq 'putString("topic", t)' "$MAIN"
           grep -Fq 'putBoolean("enabled", true)' "$MAIN"
           echo "SharedPreferences keys preserved: OK"
+
+          # V52: perbaikan klik amplop + Auto Klik selalu dipaksa ON.
+          grep -Fq 'private void resetClaimSession' "$SERVICE" || { echo "ERROR: resetClaimSession V52 tidak ada."; exit 1; }
+          grep -Fq 'private void syncClaimSession' "$SERVICE" || { echo "ERROR: syncClaimSession V52 tidak ada."; exit 1; }
+          grep -Fq 'envelopeHintSeen' "$SERVICE" || { echo "ERROR: perbaikan hint-amplop V52 tidak ada."; exit 1; }
+          grep -Fq 'continueOrExtendSweep' "$SERVICE" || { echo "ERROR: extended sweep V52 tidak ada."; exit 1; }
+          grep -Fq 'FLAG_INCLUDE_NOT_IMPORTANT_VIEWS' "$SERVICE" || { echo "ERROR: flag a11y V52 tidak ada."; exit 1; }
+          grep -Fq 'public static synchronized String ensureOn' "$SERVICE" || { echo "ERROR: ensureOn V52 tidak ada."; exit 1; }
+          grep -Fq 'markPendingClaim' "$NTFY" || { echo "ERROR: markPendingClaim V52 tidak dipakai NtfyService."; exit 1; }
+          grep -Fq 'registerContentObserver' "$NTFY" || { echo "ERROR: observer Auto Klik V52 tidak ada."; exit 1; }
+          grep -Fq 'DanaAutoClickAccessibilityService.ensureOn' "$BOOT" || { echo "ERROR: ensureOn di BootReceiver V52 tidak ada."; exit 1; }
+          echo "V52 amplop-fix + always-on: OK"
+
+          # V53: koneksi tahan putus + heartbeat cepat.
+          grep -Fq 'private void listenLoop(final int slot)' "$NTFY" || { echo "ERROR: listenLoop 2-slot V53 tidak ada."; exit 1; }
+          grep -Fq 'listenLoop(1)' "$NTFY" || { echo "ERROR: koneksi cadangan V53 tidak ada."; exit 1; }
+          grep -Fq 'private void sendHeartbeatNow' "$NTFY" || { echo "ERROR: sendHeartbeatNow V53 tidak ada."; exit 1; }
+          grep -Fq 'registerDefaultNetworkCallback' "$NTFY" || { echo "ERROR: NetworkCallback V53 tidak ada."; exit 1; }
+          grep -Fq 'private void checkStreams' "$NTFY" || { echo "ERROR: watchdog stream V53 tidak ada."; exit 1; }
+          grep -Fq 'globalEvtId' "$NTFY" || { echo "ERROR: dedup id-event V53 tidak ada."; exit 1; }
+          grep -Fq 'receiverWatch' "$SERVICE" || { echo "ERROR: pengawas NtfyService V53 tidak ada."; exit 1; }
+          grep -Fq 'ACCESS_NETWORK_STATE' "$MANIFEST" || { echo "ERROR: izin ACCESS_NETWORK_STATE V53 tidak ada."; exit 1; }
+          if grep -Fq 'backoff = Math.min(backoff * 2, 60000);' "$NTFY"; then echo "ERROR: backoff reconnect 60 dtk lama masih ada."; exit 1; fi
+          echo "V53 always-connected: OK"
+
+          # V54: topic/token/bot ditanam permanen di APK dan diisikan otomatis bila kosong.
+          test -f "$BASE/BakedConfig.java" || { echo "ERROR: BakedConfig.java V54 tidak ada."; exit 1; }
+          grep -Fq 'static synchronized void apply' "$BASE/BakedConfig.java" || { echo "ERROR: BakedConfig.apply V54 tidak ada."; exit 1; }
+          grep -Fq 'dana_receiver_9f7k2m8x' "$BASE/BakedConfig.java" || { echo "ERROR: topic tertanam V54 tidak ada."; exit 1; }
+          grep -Fq 'BakedConfig.apply' "$MAIN" || { echo "ERROR: MainActivity tidak memanggil BakedConfig V54."; exit 1; }
+          grep -Fq 'BakedConfig.apply' "$BOOT" || { echo "ERROR: BootReceiver tidak memanggil BakedConfig V54."; exit 1; }
+          grep -Fq 'BakedConfig.apply' "$NTFY" || { echo "ERROR: NtfyService tidak memanggil BakedConfig V54."; exit 1; }
+          echo "V54 baked config: OK"
 
           # Guard anti-regresi dari versi sebelumnya.
           grep -Fq 'private void saveUpdateId(long nextOffset)' "$BOT"
@@ -394,7 +408,7 @@ workflows:
             echo "sehingga update di atas APK lama bisa ditolak Android (harus uninstall)."
           fi
 
-      - name: Build V51 DEBUG APK
+      - name: Build V54 DEBUG APK
         script: |
           set -euo pipefail
 
@@ -404,7 +418,7 @@ workflows:
           cd "$PROJECT_DIR"
 
           echo "=================================================="
-          echo "BUILD DANA NATIVE RECEIVER V51 - AUTO KLIK REMOTE"
+          echo "BUILD DANA NATIVE RECEIVER V54 - BAKED CONFIG"
           echo "=================================================="
 
           rm -rf "$PROJECT_DIR/app/build"
@@ -442,8 +456,8 @@ workflows:
           fi
 
           mkdir -p "$ROOT/out"
-          cp "$APK" "$ROOT/out/DanaNativeReceiver-V51-AUTOCLICK-REMOTE-DEBUG.apk"
-          ls -lh "$ROOT/out/DanaNativeReceiver-V51-AUTOCLICK-REMOTE-DEBUG.apk"
+          cp "$APK" "$ROOT/out/DanaNativeReceiver-V54-BAKED-CONFIG-DEBUG.apk"
+          ls -lh "$ROOT/out/DanaNativeReceiver-V54-BAKED-CONFIG-DEBUG.apk"
 
     artifacts:
-      - $CM_BUILD_DIR/out/DanaNativeReceiver-V51-AUTOCLICK-REMOTE-DEBUG.apk
+      - $CM_BUILD_DIR/out/DanaNativeReceiver-V54-BAKED-CONFIG-DEBUG.apk
